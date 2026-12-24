@@ -985,13 +985,14 @@ function finish(win){
   G.over=true;G.mode=win?'win':'lose';$('invite').style.display='none';closeBreaker();mouseFree=false;$('mfree').style.display='none';if(document.exitPointerLock)document.exitPointerLock();
   $('endt').textContent=win?'Amanheceu. Sobreviveram!':NET.on?'Ele levou todo mundo':'O Torpedo levou você';
   $('endp').textContent=win?'Vocês passaram as 5 noites. A fita acaba aqui.':'Nenhuma outra gravação foi encontrada.';
+  if(G.n6===2){$('endt').textContent=win?'Vocês sobreviveram à noite 6!':'A Casa devorou todos';$('endp').textContent=win?'O fogo apagou e ela foi embora.':'Ninguém saiu vivo.'}
   $('again').textContent=NET.on&&!NET.host?'Sair':win?'Jogar de novo':`Tentar a noite ${G.day} de novo`;
   $('end').style.display='flex';$('flash').style.opacity=0;$('sub').style.display='none';
   if(win)A.S.victory();else A.S.breath();
 }
 function reward(){P.battery=100;G.planks=Math.max(G.planks,2)}
 function reset(list,day){
-  G.over=false;G.phase='day';G.phaseT=0;G.food=0;G.planks=0;G.delivered=false;G.day=day||1;mimicOff();G.night=0;G.power=true;G.fire=0;G.black=40;G.baseT=0;G.bell=G.bellSeen=0;
+  G.over=false;G.phase='day';G.phaseT=0;G.food=0;G.planks=0;G.delivered=false;G.day=day||1;G.n6=0;G.r6=null;G.h6=null;G.s6=0;G.fim6=0;P.dead=false;for(const q of NET.players.values())q.dead6=false;mimicOff();G.night=0;G.power=true;G.fire=0;G.black=40;G.baseT=0;G.bell=G.bellSeen=0;
   Object.assign(P,{vy:0,yaw:.15,ty:.15,pitch:0,tp:0,hidden:false,down:false,light:false,stamina:100,battery:100,fear:0,tired:false,air:100,can:false,busy:null,hunger:100,fruits:0});G.fuel=100;
   P.pos.set(1+((NET.id%3)-1)*.8*(NET.on?1:0),0,2.5-(NET.id>2?1:0));
   windows.forEach(w=>setBoards(w,0));cells.forEach(c=>{c.gone=false;c.g.visible=true});
@@ -1100,7 +1101,9 @@ function movePlayer(dt){
 const cDay=new T.Color(0x8fd0ee),cDusk=new T.Color(0xe98a5a),cNight=new T.Color(0x060a18),sky=new T.Color();
 function advance(dt){
   G.phaseT+=dt;
+  if(G.phase==='day'&&G.phaseT>=DAY&&G.n6===1){comeca6();return}
   if(G.phase==='day'&&G.phaseT>=DAY){G.phase='night';G.phaseT=0;G.black=rand(30,55);schedule(14,20);newLayout();SAY('As coisas mudaram de lugar…',4)}
+  else if(G.phase==='night'&&G.n6===2){if(G.phaseT>=240){capSave('cap1');finishAll(true)}}
   else if(G.phase==='night'&&G.phaseT>=NIGHT){
     endEvent();mimicOff();X.lock=0;X.warp=0;X.mudo=0;G.fuel=100;windows.forEach(fixWindow);G.power=true;FX('powerUp');
     windows.forEach(w=>setBoards(w,0));
@@ -1210,16 +1213,121 @@ function hud(){
   $('bE').classList.toggle('ready',!!a);$('bP').classList.toggle('ready',tg.state==='stuck');$('cross').className='hud'+(aim&&aim.t&&aim.t.kind!=='mimic'?' t':'');
 }
 let last=performance.now(),hudT=0;
+/* ===================== NOITE 6 SECRETA: A CASA VIVA ===================== */
+function rito(k){
+  if(G.day!==5||G.phase!=='day'||G.n6)return;
+  const q=G.r6||(G.r6={bell:0,food:0,ent:0,fora:{}});q[k]++;
+}
+function ritoCheck(){
+  if(G.day!==5||G.phase!=='day'||G.n6||!G.r6)return;
+  const q=G.r6;if(q.bell<3||q.food<3)return;
+  for(const p of alive()){const f=!houseIn(p.pos)&&!inBase(p.pos);if(q.fora[p.id]&&!f){q.ent++;FX('knock',V(0,1,HD));if(q.ent<3)SAY(`Algo bateu de volta… (${q.ent}/3)`,3)}q.fora[p.id]=f}
+  if(q.ent>=3){G.n6=1;G.phaseT=DAY-60;FX('stinger');FX('scream');SAY('⚠ VOCÊS INVOCARAM A NOITE 6! Ela começa em 1 minuto. Preparem-se…',10)}
+}
+function comeca6(){
+  G.n6=2;G.phase='night';G.phaseT=0;G.power=true;G.fuel=100;endEvent();mimicOff();
+  X.s=[0,0,0,0];X.m=[0,0,0,0,0,0];X.g=null;enzo.root.visible=false;
+  H6.st='espera';H6.t=0;H6.cd=12;H6.fora=0;FX('powerDown');FX('growl',V(0,3,0));SAY('🔥 NOITE 6. A CASA ESTÁ PEGANDO FOGO… E ALGO COM CABEÇA DE CASA ESTÁ VINDO.',9);
+}
+const H6={st:'espera',t:0,cd:12,fora:0,pos:V(0,0,30),ry:0,alvo:null,arm:[],n:0};
+const casa=new T.Group();scene.add(casa);casa.visible=false;
+const bocaCasa=new T.Group(),bracos6=[],pernas6=[];
+{const preto=new T.MeshPhongMaterial({color:0x100a0c,emissive:0x060204,shininess:40}),luzJ=new T.MeshBasicMaterial({color:0xffcf2a,fog:false}),verm=new T.MeshBasicMaterial({color:0x6a0008}),dente=new T.MeshBasicMaterial({color:0xf1e8cc});
+  const m=(g,c,x,y,z,p)=>mesh(g,c,x,y,z,p||casa,false);
+  for(const s of[-1,1]){const pe=new T.Group();pe.position.set(s*.35,1.5,0);casa.add(pe);pernas6.push(pe);m(cyl(.14,.07,1.6,7),preto,0,-.75,0,pe);m(box(.34,.1,.6),preto,0,-1.5,.15,pe);
+    const br=new T.Group();br.position.set(s*.62,2.55,0);casa.add(br);bracos6.push(br);m(cyl(.11,.06,2,7),preto,s*.2,-.9,0,br).rotation.z=s*.2;
+    for(let k=-1;k<=1;k++)m(cone(.05,.55,5),dente,s*.42+k*.13,-2.1,.05,br).rotation.x=Math.PI}
+  m(cyl(.55,.25,1.4,8),preto,0,2.05,0);
+  for(let i=0;i<4;i++)m(box(1-i*.14,.07,.2),dente,0,2.45-i*.25,.4);
+  /* a cabeça é uma casa */
+  m(box(1.7,1.2,1.2),0x8a6a4a,0,3.35,0);
+  m(cone(1.45,.95,4),0x5a1410,0,4.42,0).rotation.y=Math.PI/4;
+  m(box(.25,.8,.25),0x3a3030,.55,4.55,0);
+  for(const s of[-1,1]){m(box(.42,.4,.06),luzJ,s*.46,3.62,.61);m(box(.05,.42,.08),preto,s*.46,3.62,.63);m(box(.46,.05,.08),preto,s*.46,3.62,.63);m(box(.55,.09,.14),preto,s*.46,3.9,.66).rotation.z=s*.3}
+  m(box(.8,.62,.05),verm,0,3.05,.61);
+  for(let i=0;i<6;i++)m(cone(.065,.22,4),dente,-.33+i*.132,3.27,.68).rotation.x=Math.PI;
+  bocaCasa.position.set(0,2.78,.66);casa.add(bocaCasa);
+  for(let i=0;i<6;i++)m(cone(.065,.22,4),dente,-.33+i*.132,.08,0,bocaCasa);
+  m(box(.9,.1,.16),0x4a2e1a,0,-.05,0,bocaCasa);
+  const l=new T.PointLight(0xff3000,1.6,8,1.4);l.position.set(0,3,1.3);casa.add(l)}
+casa.scale.setScalar(.7);
+function entradas6(){
+  const dentro=(x,y,z)=>V(clamp(x,-HW+.8,HW-.8),y,clamp(z,-HD+.8,HD-.8));
+  const l=windows.map(w=>({w,p:dentro(w.pos.x,w.pos.y-1.675,w.pos.z),nome:'uma janela'}));
+  l.push({porta:1,p:dentro(0,0,HD),nome:'a porta'},{p:V(0,BY,0),nome:'o PORÃO'});return l;
+}
+function vai6(a,v,dt){
+  const d=a.clone().sub(H6.pos),n=d.length();if(n<=v*dt){H6.pos.copy(a);return true}
+  H6.ry=Math.atan2(d.x,d.z);H6.pos.addScaledVector(d,v*dt/n);return false;
+}
+function mata6(p){
+  if(p.id===NET.id)morre6();else{const q=NET.players.get(p.id);if(!q)return;q.down=true;q.dead6=true;NET.sendTo(p.id,{t:'morto'})}
+  FX('gulp');FX('scream');SAY(`💀 ${p.name||'Um sapo'} foi devorado!`,4);
+  if(!alive().length)G.fim6=2;
+}
+function morre6(){
+  if(P.dead)return;P.dead=true;P.down=true;P.hidden=false;P.busy=null;hands.visible=false;$('ward').style.display='none';
+  casaFx.s=1.8;shake=.8;A.S.scream();A.S.stinger();msg('Você morreu. Toque ou clique para trocar quem assistir.',8);
+}
+function susto6(p){if(!P.dead&&P.pos.distanceTo(V(p[0],p[1],p[2]))<9){casaFx.s=.8;shake=.6;A.S.scream();A.S.stinger()}}
+function grita6(){const p=plain(H6.pos);FX('scream');FX('growl',H6.pos);susto6(p);NET.all({t:'susto6',p})}
+function casaHost(dt){
+  if(G.fim6>0){G.fim6-=dt;if(G.fim6<=0)finishAll(false);return}
+  const vivos=alive();if(!vivos.length){G.fim6=2;return}
+  const q=H6,est=st=>{q.st=st;q.t=0};q.t+=dt;
+  const fora=vivos.filter(p=>!houseIn(p.pos)&&!inBase(p.pos));
+  q.fora=fora.length?q.fora+dt:0;
+  if(q.fora>2.5&&q.st!=='olha'&&q.st!=='caca'){
+    const p=fora[0],d=V(p.pos.x,0,p.pos.z).normalize();q.alvo=p.id;q.pos.set(p.pos.x+d.x*8,0,p.pos.z+d.z*8);q.ry=Math.atan2(-d.x,-d.z);est('olha');grita6();SAY('👁 Ela está OLHANDO para quem saiu. VOLTE PARA DENTRO!',4)}
+  const perto=()=>vivos.find(p=>!p.hidden&&Math.abs(p.pos.y-q.pos.y)<1.6&&Math.hypot(p.pos.x-q.pos.x,p.pos.z-q.pos.z)<1.3);
+  if(q.st==='espera'){if(q.t>q.cd){const e=q.e=pick(entradas6());q.pos.copy(e.p);est('aviso');FX('knock',e.p);FX('wood',e.p);SAY(`🏚 Ela está forçando ${e.nome}…`,3)}}
+  else if(q.st==='aviso'){if(q.t>2.6){const e=q.e;if(e.w){breakWindow(e.w);FX('slam',e.p)}if(e.porta){door.open=true;door.col.on=false;FX('slam',e.p)}
+      q.arm=[...WARDS].sort(()=>Math.random()-.5).slice(0,2);q.n=0;est('procura');grita6()}}
+  else if(q.st==='olha'){const p=fora.find(p=>p.id===q.alvo)||fora[0];
+    if(!p){est('espera');q.cd=rand(6,10)}else{q.alvo=p.id;q.ry=Math.atan2(p.pos.x-q.pos.x,p.pos.z-q.pos.z);if(q.t>3.5){est('caca');grita6()}}}
+  else if(q.st==='caca'){const p=fora.find(p=>p.id===q.alvo);
+    if(!p){est('espera');q.cd=rand(6,10)}else if(vai6(V(p.pos.x,0,p.pos.z),10,dt)){mata6(p);est('sai')}}
+  else if(q.st==='procura'){
+    const p=vivos.filter(p=>!p.hidden&&Math.abs(p.pos.y-q.pos.y)<1.6&&p.pos.distanceTo(q.pos)<6)[0];
+    if(p){if(vai6(p.pos.clone().setY(q.pos.y),5.2,dt)||perto()){mata6(p);est('sai')}}
+    else{const w=q.arm[q.n];if(!w){est('sai');return}
+      if(Math.abs(q.pos.y-w.y)>.1){if(q.t>1.5){q.pos.set(0,w.y,0);FX('creak',q.pos);q.t=0}}
+      else if(!vai6(V(w.x,w.y,w.z+w.face*1.1),3.6,dt))q.t=0;
+      else{q.ry=w.face>0?Math.PI:0;if(q.t>2.4){const v=vivos.find(p=>p.hidden&&Math.abs(p.pos.y-w.y)<1&&Math.hypot(p.pos.x-w.x,p.pos.z-w.z)<1);FX('door',q.pos);if(v){grita6();mata6(v)}q.n++;q.t=0}}}}
+  else if(q.st==='sai'){if(q.pos.y!==0){q.pos.set(0,0,0)}door.open=true;door.col.on=false;if(vai6(V(0,0,HD+9),11,dt)){est('espera');q.cd=rand(10,18)}}
+  if(q.st==='sai'){const p=perto();if(p&&q.t>1)mata6(p)}
+  G.h6=[q.st==='espera'?0:1,q.pos.x,q.st==='aviso'&&!q.e.w?q.pos.y-9:q.pos.y,q.pos.z,q.ry];
+}
+let spec6=0;
+addEventListener('pointerdown',()=>{if(P.dead)spec6++});
+function casaFx(dt){
+  if(isHost())ritoCheck();
+  if(G.n6!==2){casa.visible=false;return}
+  blaze.position.y=Math.sin(G.time*13)*.12;
+  const h=G.h6,t=G.time;casa.visible=!!(h&&h[0]);
+  if(casa.visible){casa.position.set(h[1],h[2],h[3]);casa.rotation.set(0,h[4],Math.sin(t*17)>.93?.14:0)}
+  pernas6.forEach((p,i)=>p.rotation.x=Math.sin(t*11+i*Math.PI)*.45);
+  bracos6.forEach((b,i)=>b.rotation.x=-.4+Math.sin(t*7+i*2)*.35);
+  bocaCasa.position.y=2.74-Math.abs(Math.sin(t*5))*.18;
+  if(P.dead){
+    const l=alive().filter(p=>p.id!==NET.id);
+    if(l.length){const p=l[spec6%l.length];camera.position.set(p.pos.x,p.pos.y+1.7,p.pos.z);camera.rotation.set(-.1,p.yaw,0)}
+  }
+  if(casaFx.s>0){casaFx.s-=dt;const d=camera.getWorldDirection(V(0,0,0));d.y=0;d.normalize();
+    casa.visible=true;casa.position.copy(camera.position).addScaledVector(d,1.7+Math.max(0,casaFx.s-.6)*.5);casa.position.y=camera.position.y-2.25;
+    casa.rotation.set(0,Math.atan2(-d.x,-d.z),Math.sin(t*50)*.08);bocaCasa.position.y=2.45}
+}
+casaFx.s=0;
 function step(dt){
   if(C2&&C2.on)return;
   G.time+=dt;
   const running=NET.started&&!G.over;
   /* no solo o mundo para junto com a cena de captura; em grupo ele continua */
-  if(running&&isHost()&&cut<=0&&(NET.on||G.mode==='play')){classHost(dt);if(!X.ab&&!X.fin){advance(X.warp>0?dt*2:dt);if(!G.over&&!(X.mudo>0))updateEvents(dt);if(!G.over&&!X.ab&&!(X.mudo>0))mimicUpdate(dt)}if(!G.over)hostX(dt)}
+  if(running&&isHost()&&cut<=0&&(NET.on||G.mode==='play')){classHost(dt);if(!X.ab&&!X.fin){advance(X.warp>0?dt*2:dt);if(G.n6!==2){if(!G.over&&!(X.mudo>0))updateEvents(dt);if(!G.over&&!X.ab&&!(X.mudo>0))mimicUpdate(dt)}else if(!G.over)casaHost(dt)}if(!G.over&&G.n6!==2)hostX(dt)}
   if(G.mode==='play'){
     cycle(dt);movePlayer(dt);survival(dt);netUpdate(dt);mimicLook(dt);updateTongue(dt);world(dt);ambience(dt);hudT-=dt;if(hudT<=0){hudT=.1;hud()}
     torch.intensity=P.light&&!P.hidden?(E.type&&Math.random()<.08?.3:P.battery<20&&Math.random()<.15?.2:1.6):0;
-    extFx(dt);
+    extFx(dt);casaFx(dt);
   }else if(G.mode==='capture'){mim.g.visible=false;updateCapture(dt);world(dt);torch.intensity=0;$('vig').style.opacity=.7}
   else if(G.mode==='menu'){const a=G.time*.06;camera.position.set(Math.sin(a)*19,6,Math.cos(a)*19);camera.lookAt(0,2.5,0);world(dt)}
   else netUpdate(dt);
@@ -1454,10 +1562,10 @@ function doAct(pid,a,i){
   actX(a,i,pid);
   if(a==='door')toggleDoor();
   else if(a==='ward'){ward.want=ward.want>.5?0:1;FX('door',ward.pos)}
-  else if(a==='bell'){G.bell++}
+  else if(a==='bell'){G.bell++;rito('bell')}
   else if(a==='drag'){const d=drags[i];if(!d)return;const v=V(who.pos.x-d.obj.position.x,0,who.pos.z-d.obj.position.z),l=v.length();if(l<1.2)return;v.normalize().multiplyScalar(Math.min(l*2,d.heavy?4:9));d.vel.copy(v);FX('wood')}
   else if(a==='board'){const w=windows[i];if(!w||w.count>=4)return;setBoards(w,w.count+1);FX('hammer',w.pos);if(w.count===4&&E.type==='window'&&E.win===w)repel()}
-  else if(a==='food'){const f=foods[i];if(!f||f.gone)return;removeFood(f)}
+  else if(a==='food'){const f=foods[i];if(!f||f.gone)return;removeFood(f);rito('food')}
   else if(a==='deliver'){const n=Math.floor(+i)||0;if(G.delivered||n<1||n>MAXFRUIT)return;G.food=Math.min(BASKET,G.food+n);
     if(G.food<BASKET){SAY(`Cesta: ${G.food}/${BASKET}`,2);return}
     G.delivered=true;G.food=0;FX('victory');SAY('Cesta cheia! O bônus chega ao amanhecer.',6)}
@@ -1528,6 +1636,7 @@ function taken(s){
   msg('O Torpedo te levou para a mata. Espere o resgate…',8);
 }
 function freeP(id){
+  if(id===NET.id?P.dead:NET.players.get(id)?.dead6)return;
   if(id===NET.id){freed();return}
   const r=NET.players.get(id);if(!r||!r.down)return;r.down=false;r.lock=0;NET.sendTo(id,{t:'free'});SAY(`${r.name} foi resgatado!`,4);
 }
@@ -1690,11 +1799,13 @@ function onHost(m){
   else if(m.t==='shake')shake=m.v;
   else if(m.t==='cap')taken(m.s);
   else if(m.t==='free')freed();
+  else if(m.t==='morto')morre6();
+  else if(m.t==='susto6')susto6(m.p);
   else if(m.t==='end')finish(m.win);
 }
 function snapshot(){
   const e=enzo.root;
-  return{t:'s',ph:G.phase,pt:G.phaseT,day:G.day,food:G.food,del:G.delivered,pow:G.power,fire:G.fire,bell:G.bell,door:door.open,ward:ward.want,
+  return{t:'s',n6:G.n6,h6:G.h6,ph:G.phase,pt:G.phaseT,day:G.day,food:G.food,del:G.delivered,pow:G.power,fire:G.fire,bell:G.bell,door:door.open,ward:ward.want,
     win:windows.map(w=>w.count),gone:foods.map(f=>f.gone?1:0),drag:drags.map(d=>[d.obj.position.x,d.obj.position.z]),
     e:{type:E.type,t:E.t,win:E.win?windows.indexOf(E.win):-1,chase:E.chase,p:E.p,pos:[e.position.x,e.position.y,e.position.z],ry:e.rotation.y,vis:e.visible},
     m:[M.st,M.kind,mim.g.position.x,mim.g.position.y,mim.g.position.z,M.ry,M.near,M.col,M.hop],
@@ -1703,7 +1814,7 @@ function snapshot(){
 }
 function applyState(m){
   if(!NET.started)return;
-  G.phase=m.ph;G.phaseT=m.pt;G.day=m.day;G.food=m.food;G.delivered=m.del;G.power=m.pow;G.fire=m.fire;G.bell=m.bell;ward.want=m.ward;
+  G.n6=m.n6;G.h6=m.h6;G.phase=m.ph;G.phaseT=m.pt;G.day=m.day;G.food=m.food;G.delivered=m.del;G.power=m.pow;G.fire=m.fire;G.bell=m.bell;ward.want=m.ward;
   if(door.open!==m.door){door.open=m.door;door.col.on=!m.door}
   m.win.forEach((n,i)=>setBoards(windows[i],n));
   m.gone.forEach((g,i)=>{if(g&&foods[i]&&!foods[i].gone&&!foods[i].flying)removeFood(foods[i])});
@@ -3132,7 +3243,7 @@ function host(dt){
       if(S.cool<=0&&(i<5||i===8)&&!(S.mon&&S.mon.st!=='off')){if(i===4&&gente&&S.door)S.st='toDoor';else if(q<.85)S.st='toGlass'}}}
 }
 /* ===================== NOITES, MÍMICO, MONSTRO PRETO E FINAL ===================== */
-const NOITES=3,NOITE=240,ESPERA=25,FIM=37,durDia=()=>S.noite===1?DAY:100;
+const NOITES=3,NOITE=240,ESPERA=18,FIM=37,durDia=()=>S.noite===1?DAY:100;
 let noiteVista=1,fimT=0,fimEv=0,monSom=0,mimVisto='off';
 /* coisas que o mímico vira, dentro do balcão: caixa, sofá, cadeira, abajur, barril */
 const CANTOS=[[-3,13.6],[3.2,14.2],[-6,15.2],[2.8,18.7],[6,14],[-2.6,18.6]];
@@ -3140,7 +3251,7 @@ const alvoMim={n:'coisa estranha',o:{position:new T.Vector3()},usar:()=>act2('ac
 const darComida=()=>{if(!S.mon||S.mon.st!=='bate'||!me.bag.length)return;me.bag.pop();A.S.gulp();act2('dar')};
 
 function amanhece(){
-  S.noite++;Object.assign(S,{ph:'day',t:0,x:-22,z:-22,y:0,st:'walk',dark:0,apag:0,porta:0,morte:0,mt:0,b:[0,0,0,0],br:[0,0,0,0],door:0,lock:0,stun:0,furia:0,warp:0,toy:0,skip:0,v:0,pega:0,ult:null,fuga:0,mim:null,mon:null,mudo:0,mimT:20,monT:25,cool:15,cdPorta:0,olho:null});
+  S.noite++;Object.assign(S,{ph:'day',t:0,x:-22,z:-22,y:0,st:'walk',dark:0,apag:0,porta:0,morte:0,mt:0,b:[0,0,0,0],br:[0,0,0,0],door:0,lock:0,stun:0,furia:0,warp:0,toy:0,skip:0,v:0,pega:0,ult:null,fuga:0,mim:null,mon:null,mudo:0,mimT:20,monT:S.noite===3?12:25,cool:15,cdPorta:0,olho:null});
   votos.clear();FX('powerUp');
   if(S.r)for(const[id,o]of S.r){o.down=false;NET.sendTo(id,{t:'c2',livre:1})}
   if(me.down)solto();
@@ -3161,13 +3272,14 @@ function monstroPorta(m,all,dt){
   else if(m.st==='rumo'){if(ir(9.2,15,1.6)){m.ry=-Math.PI/2;vai('tensa');FX('tensa',V(9,1.5,15));tell('🎵 Ele está na porta do balcão… esconda-se!',4)}}
   else if(m.st==='tensa'){if(m.t>2.5){vai('toca');FX('knock',V(8,1.4,15))}}
   else if(m.st==='toca'){if(m.t>2.8){if(S.lock){tell('🔒 A porta trancada segurou. Ele desistiu.',3);vai('foge')}else{S.door=1;FX('door',V(8,1,15));vai('entra')}}}
-  else if(m.st==='entra'){S.door=1;if(m.t>.7&&ir(6.5,15,3)){
+  else if(m.st==='entra'){S.door=1;if(m.t>.35){
       const p=all.filter(p=>!p.down&&!p.h&&p.a<1&&naCabine(p)).sort((a,b)=>Math.hypot(a.x-m.x,a.z-m.z)-Math.hypot(b.x-m.x,b.z-m.z))[0];
+      if(p&&!ir(p.x,p.z,11))return;
       if(p){m.v=p.id;FX('gulp');FX('scream');tell('😱 Ele comeu um sapo!',3)}vai('sai')}}
-  else if(m.st==='sai'){S.door=1;if(m.t>.6&&ir(9.2,15,4.5))vai('corre')}
-  else if(m.st==='corre'){if(ir(15,15,6)){S.door=0;vai(m.v!=null?'cospe':'foge')}}
+  else if(m.st==='sai'){S.door=1;if(m.t>.6&&ir(9.2,15,9))vai('corre')}
+  else if(m.st==='corre'){if(ir(18,15,11)){S.door=0;if(m.v!=null){const p=all.find(p=>p.id===m.v);m.v=null;if(p){if(p.id===NET.id){me.eaten=null;me.hide=false;barriga.style.display='none'}leva(p,'💀 Ele devorou um sapo!')}}vai('foge')}}
   else if(m.st==='cospe'){if(m.t>2&&m.v!=null){m.v=null;FX('gulp');FX('ribbit');tell('🤮 Ele regurgitou o sapo!',3)}if(m.t>3)vai('foge')}
-  else if(m.st==='foge'){S.door=0;if(ir(24,4,8)||m.t>4){S.mon=null;S.monT=rand(28,42)}}
+  else if(m.st==='foge'){S.door=0;if(ir(24,4,8)||m.t>4){S.mon=null;S.monT=rand(7,10)}}
 }
 /* no aparelho de quem foi comido */
 const barriga=div('position:fixed;inset:0;z-index:25;pointer-events:none;display:none;align-items:center;justify-content:center;font:bold 26px Trebuchet MS,sans-serif;color:#ffd0d0;background:radial-gradient(circle,rgba(90,0,8,.55),#120002 75%)');
@@ -3206,7 +3318,7 @@ function extras(dt,all){
   /* MONSTRO PRETO: noite 3 */
   if(S.noite===3){
     const m=S.mon;
-    if(!m){S.monT-=dt;if(S.monT<=0&&S.t<NOITE-40&&S.st!=='glass'&&S.st!=='toGlass'&&S.st!=='in'){
+    if(!m){S.monT-=dt;if(S.monT<=0&&S.t<NOITE-30&&S.st!=='glass'&&S.st!=='toGlass'&&S.st!=='in'){
       const dentro=all.filter(p=>!p.down&&naCabine(p)),p=dentro[Math.floor(Math.random()*dentro.length)];
       const w=p?clamp(Math.floor((p.x+8)/4),0,3):Math.floor(Math.random()*4);
       S.mon={st:'vem',t:0,w,n:0}}}
@@ -3217,7 +3329,7 @@ function extras(dt,all){
         if(m.t>ESPERA){m.st='parado';m.t=0;tell('Ninguém alimentou… ele ficou parado, olhando.',3)}}
       else if(m.st==='come'){if(m.t>2.8){m.st='vai';m.t=0;tell('Ele foi embora… por enquanto.',3)}}
       else if(m.st!=='vai'){if(S.mudo>0)m.t-=dt;else monstroPorta(m,all,dt)}
-      else if(m.t>1.8){S.mon=null;S.monT=rand(28,42)}
+      else if(m.t>1.8){S.mon=null;S.monT=rand(7,10)}
     }
   }
 }
