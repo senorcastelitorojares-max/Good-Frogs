@@ -2207,12 +2207,39 @@ function shopUI(){$('coins').textContent=`🪙 ${rich()?'∞':save.c} moedas (+5
   else{const t=document.createElement('p');t.textContent=`Tem certeza que quer comprar ${n} por 100 moedas?`;list.appendChild(t);
     btn('Sim, comprar',()=>{if((rich()||save.c>=100)&&!save.own.includes(shown)){if(!rich())save.c-=100;save.own.push(shown);save.sel=shown;persist()}ask=-1;shopUI()});btn('Não',()=>{ask=-1;shopUI()})}
 }
-function addCoins(n){save.c+=n;persist();shopUI();msg(`+${n} moedas 🪙`,4)}
+/* FILA DE MOEDAS: nada se perde se o servidor recusar ou a internet cair */
+let pagando=false,proxPag=0;
+const chaveFila=()=>'sapoFila_'+cloud_.uid;
+function addCoins(n){
+  if(cloud_&&cloud_.uid){const f=LS.get(chaveFila(),[]);f.push(n);LS.set(chaveFila(),f);pagaFila()}
+  else{save.c+=n;persist();shopUI()}
+  msg(`+${n} moedas 🪙`,4)
+}
+function pagaFila(){
+  if(pagando||Date.now()<proxPag||!cloud_||!cloud_.uid)return;
+  const k=chaveFila(),n=LS.get(k,[])[0];if(!n)return;
+  pagando=true;
+  const F=firebase.firestore.FieldValue,d={c:F.increment(n)};d[n===500?'f':'t']=F.serverTimestamp();
+  const tira=ok=>{const f=LS.get(k,[]),x=f.shift();if(!ok&&x!==undefined)f.push(x);LS.set(k,f);pagando=false;proxPag=Date.now()+11000};
+  cloud_.doc().update(d).then(()=>tira(true)).catch(e=>{console.warn(e);tira(false);accMsg('Moedas guardadas: vão entrar quando o servidor aceitar.')});
+}
+setInterval(pagaFila,3000);
 function spin(t){requestAnimationFrame(spin);if($('menu').style.display==='none')return;if(typeof marcaBuzina==='function'&&typeof CLS!=='undefined')try{marcaBuzina(stand,save.cls===4)}catch(_){}stand.rotation.y=t/700;pr.render(ps,pc)}
 wear(stand,shown);shopUI();requestAnimationFrame(spin);
 const bonus=document.createElement('p');bonus.innerHTML='<input type="text" maxlength="20" placeholder="Código bônus" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button>Resgatar</button><br><small></small>';shop.insertBefore(bonus,pv);
 const bIn=bonus.querySelector('input'),bOut=bonus.querySelector('small');
+function resgataHost(){
+  if(!cloud_||!cloud_.uid){bOut.textContent='Entre na sua conta (nuvem) para usar esse código.';return}
+  const db=firebase.firestore(),cod=db.collection('codigos').doc('HOST'),eu=cloud_.doc(),uid=cloud_.uid,F=firebase.firestore.FieldValue;
+  bOut.textContent='Conferindo…';
+  db.runTransaction(async t=>{
+    if((await t.get(cod)).exists)throw new Error('usado');
+    t.set(cod,{uid,t:F.serverTimestamp()});t.update(eu,{c:F.increment(750)});
+  }).then(()=>{bIn.value='';bOut.textContent='+750 moedas! 🪙'})
+    .catch(e=>{console.warn(e);bOut.textContent=e.message==='usado'?'Esse código já foi resgatado.':e.code==='permission-denied'?'O servidor recusou. Faltam as regras novas no Firebase.':'Não consegui falar com o servidor. Tente de novo.'});
+}
 function redeem(){
+  if(bIn.value.trim().toUpperCase()==='HOST')return resgataHost();
   if(bIn.value.toLowerCase().replace(/[^a-z0-9]/g,'')==='sharex'){LS.set('sapoX',1);LS.set('sapoXsel',1);if(!save.own.includes(12))save.own.push(12);save.sel=shown=12;wear(stand,12);persist();shopUI();bIn.value='';bOut.textContent='Skin secreta Sapo Claude liberada! ✴';return}
   if(bIn.value.trim()==='0819'){capSave('cap1');capSave('cap2');c2UI();shopUI();bIn.value='';bOut.textContent='Todos os capítulos desbloqueados! 🔓';return}
   if(bIn.value.trim().toLowerCase()!=='hello2027'){bOut.textContent='Código inválido.';return}
@@ -3462,7 +3489,7 @@ function chao(x,z,h){const ax=Math.abs(x);
   return Math.max(ax,Math.abs(z))>=SAC&&h>2?AND:0}
 const use=()=>{if(!C2.on||G.over||pcOn||cap)return;const n=near();if(n)n[1]()};
 for(const[id,f]of[['bE',use],['bT',lingua],['bP',puxar],['bQ',comer],['bG',poder],['bF',lanterna]])$(id)?.addEventListener('pointerdown',()=>C2.on&&f());
-addEventListener('mousedown',e=>{if(!C2.on||TOUCH||e.target!==renderer.domElement)return;e.preventDefault();if(e.button===botaoLingua())lingua();else if(e.button===0||e.button===2){if(tg2.st==='stuck')puxar();else atirar()}});
+addEventListener('mousedown',e=>{if(!C2.on||TOUCH||e.target!==renderer.domElement)return;e.preventDefault();if(e.button===botaoLingua())lingua();else if(e.button===0||e.button===2){if(tg2.st==='stuck')puxar()}});
 addEventListener('keydown',e=>{if(!C2.on||e.repeat||pausa)return;const f={KeyV:atirar,KeyN:()=>act2('vote'),KeyT:()=>tg2.st==='stuck'?puxar():lingua(),KeyE:use,KeyQ:comer,KeyG:poder,KeyF:lanterna,KeyC:newInvite,KeyK:adminSkip,KeyJ:toggleMouse,KeyR:()=>FX('ribbit'),Escape:()=>view=-1}[e.code];if(f)f()});
 const look2=(dx,dy)=>{P.ty-=dx*.0022*CFG.sens;P.tp=clamp(P.tp-dy*.0022*CFG.sens,-1.45,1.45)};
 addEventListener('mousemove',e=>{if(C2.on&&!pcOn&&(document.pointerLockElement||e.target===renderer.domElement))look2(e.movementX,e.movementY)});
@@ -3533,7 +3560,7 @@ function step(dt){
   }
   const night=S.ph!=='day';
   if(S.ph==='cut'&&!G.night)fade=1;
-  if(noiteVista!==S.noite){noiteVista=S.noite;avisado=false;cap=null;preso.visible=false;tor.root.scale.setScalar(.6)}
+  if(noiteVista!==S.noite){if(S.noite>noiteVista)addCoins(50);noiteVista=S.noite;avisado=false;cap=null;preso.visible=false;tor.root.scale.setScalar(.6)}
   if(S.ph==='night'&&!avisado){avisado=true;fade=1;$('alert').style.display='flex';glitch(.8);A.S.stinger();setTimeout(()=>$('alert').style.display='none',6500)}G.night=night?1:0;
   sc.background.setHex(night?0x0a1230:0x8fd0ee);sc.fog.color.copy(sc.background);sc.fog.near=night?6:30;sc.fog.far=night?40:110;
   amb.color.setHex(night?0x4a63a8:0xdff2ff);amb.intensity=night?.2:.52;sun.intensity=night?.16:.62;sun.color.setHex(night?0x7d97e8:0xfff0d0);
@@ -3564,7 +3591,7 @@ function step(dt){
   if(codigoPlaca!==S.code)placa(codigoPlaca=S.code);
   tampa.rotation.y=lerp(tampa.rotation.y,me.usouArma?1.9:0,1-Math.exp(-5*dt));
   coice=Math.max(0,coice-dt);arma.visible=!!me.gun||coice>0;arma.rotation.x=coice*2.5;arma.position.z=-.6+coice*.5;
-  estrelas.visible=S.stun>0||(S.mudo>0&&S.ph==='night');bTiro.style.display=me.gun&&!G.over?'':'none';
+  estrelas.visible=S.stun>0||(S.mudo>0&&S.ph==='night');bTiro.style.display=TOUCH&&me.gun&&!G.over?'':'none';
   if(!cap&&S.ph!=='cut'&&S.ph!=='fim'){const bate=S.st==='glass',dentro=S.st==='in'||S.st==='out';pose(dentro?.8:bate?.55:S.st==='chase'?.35:.15,!bate&&S.lock>=0,dt*(S.st==='chase'?1.7:1),S.st==='chase');
     if(bate){const g=Math.max(0,Math.sin(S.k*Math.PI*2/1.8)),urro=S.k<2.2;
       tor.arms.forEach(a=>{a.sh.rotation.x=urro?-3+Math.sin(G.time*30)*.12:-2.5+g*1.2;a.sh.rotation.z=a.s*(urro?.9:.25);a.el.rotation.x=urro?-.3:-1+g*.9});
