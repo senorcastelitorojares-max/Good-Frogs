@@ -294,7 +294,7 @@ function makeAudio(){
     amb.static.g.setTargetAtTime(dark?.03+Math.random()*.09:0,t,.04);
     if(dark)amb.static.f.setTargetAtTime(rnd(300,3500),t,.05);
   }
-  return{init,S,voice,tone,frame,volume(v){vol=v;if(outGain)outGain.gain.value=v},get vol(){return vol},get on(){return!!ctx},get ctx(){return ctx}};
+  return{init,S,voice,tone,frame,volume(v){vol=v;if(outGain)outGain.gain.value=v},get vol(){return vol},get on(){return!!ctx},get ctx(){return ctx},get out(){return outGain}};
 }
 /* ===================== INÍCIO / MUNDO ===================== */
 function startGame(){
@@ -1360,14 +1360,14 @@ function tick(now){
   const dt=clamp((now-last)/1000,0,.05);last=now;
   if(pausa&&!emJogo())fecharPausa();
   if(pausa&&!NET.on)return; /* sozinho: o jogo para */
-  if(C2&&C2.on){C2.step(dt);renderer.render(C2.sc,C2.cam);return}step(dt);perf(dt,now);renderer.render(scene,camera);
+  if(C2&&C2.on){C2.step(dt);renderer.render(C2.sc,C2.cam);castDraw(now);return}step(dt);perf(dt,now);renderer.render(scene,camera);castDraw(now);
 }
-let shadowT=0,frames=0,since=performance.now();
+let fps0=60,shadowT=0,frames=0,since=performance.now();
 function perf(dt,now){
-  shadowT-=dt;if(shadowT<=0){shadowT=CFG.qual==='high'||CFG.qual==='ultra'?.05:.12;renderer.shadowMap.needsUpdate=true}
+  shadowT-=dt;if(shadowT<=0){shadowT=CFG.qual==='ultra'?.05:fps0<45?.25:CFG.qual==='high'?.08:.12;renderer.shadowMap.needsUpdate=true}
   frames++;if(now-since<2000)return;
-  const fps=frames*1000/(now-since);frames=0;since=now;
-  if((CFG.qual!=='auto'&&CFG.qual!=='med')||document.hidden)return;
+  const fps=fps0=frames*1000/(now-since);frames=0;since=now;
+  if(CFG.qual==='ultra'||CFG.qual==='low'||document.hidden)return;
   const want=fps<48?Math.max(.6,dyn*.85):fps>57?Math.min(1,dyn*1.08):dyn;
   if(Math.abs(want-dyn)>.01){dyn=want;resize()}
 }
@@ -2802,6 +2802,65 @@ function clsUI(){
     else if(i===3&&!capOk()&&!rich())btn('🔒 Zere o capítulo 1 para comprar',()=>status('Zere o capítulo 1 (A Selva) primeiro.'),d);
     else btn(`Comprar 🪙 ${c.p}`,()=>{if(!rich()&&save.c<c.p)return status(`Faltam ${c.p-save.c} moedas para essa classe.`);status('');clsAsk=i;clsUI()},d)});
 }
+/* ===================== LEVEZA: tira sombra de peças minúsculas e prepara os shaders ===================== */
+setTimeout(()=>{try{const v=new T.Vector3();scene.updateMatrixWorld(true);
+  scene.traverse(o=>{if(!o.isMesh||o.isInstancedMesh||!o.castShadow)return;const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();o.getWorldScale(v);
+    if(o.material===lineMat||g.boundingSphere.radius*Math.max(v.x,v.y,v.z)<.18)o.castShadow=false});
+  renderer.compile(scene,camera);renderer.shadowMap.needsUpdate=true}catch(_){}},1500);
+/* ===================== ESPECTAR (só o admin): PC transmite a tela, celular assiste ===================== */
+let castCv=null,castCx=null,castT=0,castPeer=null;
+const specId=()=>'goodfrogs-olho-'+cloud_.uid;
+function castDraw(now){
+  if(!castCv||now-castT<32)return;castT=now;
+  const src=renderer.domElement,w=Math.min(1280,innerWidth),h=Math.round(w*innerHeight/innerWidth),k=w/innerWidth;
+  if(castCv.width!==w||castCv.height!==h){castCv.width=w;castCv.height=h}
+  const x=castCx;x.drawImage(src,0,0,w,h);x.textAlign='center';x.textBaseline='middle';x.lineJoin='round';
+  for(const el of document.querySelectorAll('#clock,#obj,#cross,#msg,#sub,.hud')){
+    const r=el.getBoundingClientRect(),st=getComputedStyle(el),t=el.innerText.trim();
+    if(!t||!r.width||st.visibility==='hidden'||st.opacity==='0')continue;
+    const fs=parseFloat(st.fontSize)*k,lines=t.split('\n');x.font=st.fontWeight+' '+fs+'px '+st.fontFamily;x.lineWidth=fs/5;x.strokeStyle='#000';x.fillStyle=st.color;
+    lines.forEach((l,i)=>{const px=(r.left+r.width/2)*k,py=(r.top+r.height/2)*k+(i-(lines.length-1)/2)*fs*1.25;x.strokeText(l,px,py,r.width*k);x.fillText(l,px,py,r.width*k)});
+  }
+}
+const castBox=document.createElement('div');castBox.style.cssText='position:fixed;left:8px;bottom:8px;z-index:60;display:none;gap:6px';document.body.appendChild(castBox);
+const castBtn=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onclick=f;castBox.appendChild(b);return b};
+const txBtn=castBtn('📡 Transmitir',async()=>{
+  if(castPeer){castPeer.destroy();castPeer=null;castCv=null;txBtn.textContent='📡 Transmitir';return}
+  txBtn.textContent='📡 Ligando…';
+  try{await peerLib();A.init();
+    castCv=document.createElement('canvas');castCx=castCv.getContext('2d');castDraw(performance.now());
+    const stream=castCv.captureStream(30);
+    if(A.ctx){const d=A.ctx.createMediaStreamDestination();A.out.connect(d);stream.addTrack(d.stream.getAudioTracks()[0])}
+    const p=castPeer=new Peer(specId());
+    p.on('open',()=>txBtn.textContent='🔴 Transmitindo (parar)');
+    p.on('connection',c=>c.on('open',()=>p.call(c.peer,stream)));
+    p.on('error',e=>{txBtn.textContent='⚠ Erro: '+e.type+' (toque 2x)'});
+  }catch(e){castCv=null;txBtn.textContent='⚠ Não deu para transmitir'}
+});
+const spBtn=castBtn('👁 Espectar',async()=>{
+  const box=document.createElement('div');box.style.cssText='position:fixed;inset:0;background:#000;z-index:99;display:flex;align-items:center;justify-content:center';
+  const vid=document.createElement('video');vid.autoplay=vid.playsInline=vid.muted=true;vid.style.cssText='width:100%;height:100%;object-fit:contain';
+  const info=document.createElement('div');info.style.cssText='position:absolute;top:40%;color:#fff;text-align:center;padding:16px';info.textContent='Procurando seu jogo… No PC, toque em 📡 Transmitir.';
+  const bar=document.createElement('div');bar.style.cssText='position:absolute;top:6px;right:6px;display:flex;gap:6px';
+  const mk=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onclick=f;bar.appendChild(b);return b};
+  let p=null,timer=0,open=true;
+  mk('🔊 Som',()=>{vid.muted=!vid.muted;vid.play()});
+  mk('⛶ Tela cheia',()=>{bar.style.display='none';box.requestFullscreen?.();vid.onclick=()=>bar.style.display='flex'});
+  mk('✖ Sair',()=>{open=false;clearTimeout(timer);p&&p.destroy();box.remove()});
+  box.append(vid,info,bar);document.body.appendChild(box);
+  try{await peerLib()}catch(e){info.textContent='Sem conexão: '+e.message;return}
+  const retry=()=>{clearTimeout(timer);if(open){info.style.display='block';timer=setTimeout(go,3000)}};
+  function go(){
+    if(!open)return;p&&p.destroy();const me=p=new Peer();
+    me.on('open',()=>{const c=me.connect(specId());c.on('close',retry)});
+    me.on('call',call=>{call.answer();call.on('stream',s=>{vid.srcObject=s;info.style.display='none';vid.play()});call.on('close',retry)});
+    me.on('error',retry);
+  }
+  go();
+});
+setInterval(()=>{const ok=admin&&typeof cloud_!=='undefined'&&cloud_&&cloud_.uid;
+  castBox.style.display=ok&&!document.pointerLockElement?'flex':'none';
+  spBtn.style.display=$('menu').offsetParent||getComputedStyle($('menu')).display!=='none'?'':'none'},500);
 /* ===================== ADMINISTRADOR ===================== */
 var admin=false;
 let god=false;const deus=()=>admin&&god;
