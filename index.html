@@ -771,6 +771,11 @@ body.cine .hud,body.cine .pad,body.cine #abil{display:none!important}
 @media (max-height:430px){#menu h1{font-size:22px}#roomcode{font-size:32px}#plist{font-size:13px;columns:2}}
 @media (orientation:portrait){.touch #ev{top:110px;width:90vw}.touch #obj{top:auto;bottom:260px;max-width:90vw}}
 #plist .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:7px}
+@keyframes scrIn{from{opacity:0;transform:translateX(40px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes scrOut{from{opacity:1;transform:none}to{opacity:0;transform:translateX(-40px) scale(.96)}}
+#menu .scrIn{animation:scrIn .25s ease-out}
+#menu .scrOut{animation:scrOut .22s ease-in forwards;pointer-events:none}
+#menu .card{max-height:94vh;overflow-y:auto}
 #menu input[type=range]{width:180px;vertical-align:middle}
 #menu select{font:bold 16px "Courier New",monospace;padding:6px;background:#111;color:#fff;border:2px solid #888}
 #cfg p{margin:10px 0}
@@ -816,9 +821,24 @@ body.cine .hud,body.cine .pad,body.cine #abil{display:none!important}
   <p style="font-size:11px;opacity:.75"><a href="#" onclick="openLegal('privacy');return false" style="color:#ffd21f">Privacidade</a> · <a href="#" onclick="openLegal('terms');return false" style="color:#ffd21f">Termos</a> · <a href="#" onclick="openLegal('delete');return false" style="color:#ffd21f">Meus dados</a></p>
   <div id="mmain">
     <p><input id="name" type="text" maxlength="12" placeholder="Your name"></p>
+    <p><button id="tpub">Public Rooms</button></p>
+    <div id="playbox">
     <button id="solo">Play solo</button><button id="create">Create room</button>
     <p><input id="code" type="text" maxlength="5" placeholder="CODE" autocapitalize="characters" autocomplete="off"><button id="join">Join</button></p>
+    </div>
       </div>
+  <div id="mcreate" style="display:none">
+    <h2>Create room</h2>
+    <p><input id="rname" type="text" maxlength="20" placeholder="Room name"><br><label><input id="rpub" type="checkbox" checked> Public room</label><br><input id="rpass" type="text" maxlength="20" placeholder="Password (optional)" autocomplete="off"></p>
+    <p><button id="docreate">Create</button><button id="cback">← Back</button></p>
+  </div>
+  <div id="mpub" style="display:none">
+    <h2>Public Rooms</h2>
+    <p><input id="psearch" type="text" maxlength="20" placeholder="Search name or ID"><button id="prefresh">Refresh</button></p>
+    <p id="pinfo"></p><div id="publist" style="max-height:30vh;overflow:auto"></div>
+    <div id="pwbox" style="display:none"><p id="pwname"></p><input id="jpass" type="text" maxlength="20" placeholder="Password" autocomplete="off"><button id="pwgo">Enter</button><button id="pwx">Cancel</button></div>
+    <p><button id="pback">← Back</button></p>
+  </div>
   <div id="mlobby" style="display:none">
     <p>Room code:</p><div id="roomcode"></div><p id="pcount"></p><ul id="plist"></ul>
     <button id="begin">Start</button><button id="leave">Leave</button><p id="waiting">Waiting for the host…</p>
@@ -2822,19 +2842,84 @@ function lobbyList(){
   $('pcount').textContent=`${list.length}/6 players`;adminUI();
 }
 function showLobby(){
+  clearTimeout(swapT);closeList();$('mpub').style.display='none';$('mcreate').style.display='none';$('pwbox').style.display='none';
   $('mmain').style.display='none';$('mlobby').style.display='block';$('roomcode').textContent=NET.code;
   $('begin').style.display=NET.host?'inline-block':'none';$('waiting').style.display=NET.host?'none':'block';lobbyList();
 }
 function syncLobby(){lobbyList();NET.all({t:'lobby',list:allPlayers().map(p=>[p.id,p.name])})}
 
 async function createRoom(){
+  if(NET.on)return;if(NET.peer)NET.peer.destroy();
+  NET.pass=$('rpass').value.trim();const pub=$('rpub').checked;
+  NET.rname=$('rname').value.trim().slice(0,20)||((myName||'Frog')+"'s room").slice(0,20);
   status('Creating room…');
   try{await peerLib()}catch(e){return status('Could not start multiplayer: '+e.message)}
   NET.code=newCode();const peer=NET.peer=new Peer(PREFIX+NET.code,peerOpts());
-  peer.on('open',()=>{NET.on=NET.host=true;NET.id=0;status('');showLobby()});
+  peer.on('open',()=>{NET.on=NET.host=true;NET.id=0;status('');showLobby();if(pub)advertise(0)});
   peer.on('error',e=>status(e.type==='unavailable-id'?'Duplicate code, try again.':'Connection error: '+e.type));
   listen(peer);
 }
+/* salas públicas: cada anfitrião ocupa uma "vaga" de ID fixo no PeerJS; a lista pergunta a todas */
+const VAGAS=30,vaga=i=>PREFIX+'pub-'+i;
+function advertise(i){
+  if(i>=VAGAS)return msg('Public list is full. Share your room code.',6);
+  const d=new Peer(vaga(i),peerOpts());
+  d.on('error',e=>{if(e.type==='unavailable-id'){d.destroy();advertise(i+1)}});
+  d.on('disconnected',()=>setTimeout(()=>{if(!d.destroyed)d.reconnect()},3000));
+  d.on('connection',c=>c.on('open',()=>{
+    c.send({name:NET.rname,code:NET.code,n:NET.players.size+1,lock:!!NET.pass,on:!!NET.started});
+    setTimeout(()=>c.close(),3000);
+  }));
+}
+let rooms=new Map(),lister=null,listT=0;
+async function listRooms(){
+  if(lister)lister.destroy();lister=null;clearTimeout(listT);rooms=new Map();
+  $('pinfo').textContent='Searching…';$('publist').textContent='';
+  try{await peerLib()}catch(e){$('pinfo').textContent='Could not start multiplayer.';return}
+  if(lister)lister.destroy();
+  const p=lister=new Peer(peerOpts());
+  p.on('error',e=>{if(e.type!=='peer-unavailable'&&p===lister)$('pinfo').textContent='Connection error: '+e.type});
+  p.on('open',()=>{
+    for(let i=0;i<VAGAS;i++){
+      const c=p.connect(vaga(i),{reliable:true});
+      c.on('data',r=>{
+        if(p!==lister||!r||!/^[A-Z0-9]{5}$/.test(r.code))return;
+        rooms.set(r.code,{code:r.code,name:String(r.name).slice(0,20),n:r.n|0,lock:!!r.lock,on:!!r.on});drawRooms();
+      });
+    }
+    listT=setTimeout(()=>{if(p===lister){p.destroy();drawRooms(true)}},8000);
+  });
+}
+function drawRooms(done){
+  const q=$('psearch').value.trim().toLowerCase(),box=$('publist');box.textContent='';
+  const list=[...rooms.values()].filter(r=>(r.name+' '+r.code).toLowerCase().includes(q));
+  for(const r of list){
+    const b=document.createElement('button');b.style.cssText='display:block;width:100%';
+    b.textContent=`${r.lock?'🔒 ':''}${r.name} · ID ${r.code} · ${r.n}/6${r.on?' · in game':''}`;
+    b.disabled=r.n>=6;
+    b.onclick=()=>{$('code').value=r.code;$('jpass').value='';
+      if(r.lock)askPass(r.code,r.name);else{$('pwbox').style.display='none';$('join').click()}};
+    box.appendChild(b);
+  }
+  if(done||list.length)$('pinfo').textContent=list.length?`${list.length} room(s)`:'No rooms found.';
+}
+function closeList(){if(lister)lister.destroy();lister=null;clearTimeout(listT)}
+let swapT=0;
+function screenTo(from,to){
+  clearTimeout(swapT);const f=$(from),t=$(to);f.classList.remove('scrIn');f.classList.add('scrOut');
+  swapT=setTimeout(()=>{f.classList.remove('scrOut');f.style.display='none';t.style.display='block';t.classList.add('scrIn')},220);
+}
+function askPass(code,name){
+  if($('mpub').style.display==='none')screenTo('mmain','mpub');
+  $('code').value=code;$('pwname').textContent='🔒 '+(name||code);$('pwbox').style.display='block';$('pwbox').classList.add('scrIn');$('jpass').focus();
+}
+$('tpub').onclick=()=>{cancelJoin();status('');$('jpass').value='';$('pwbox').style.display='none';screenTo('mmain','mpub');listRooms()};
+$('pback').onclick=()=>{cancelJoin();closeList();status('');$('jpass').value='';screenTo('mpub','mmain')};
+$('pwgo').onclick=()=>$('join').click();
+$('pwx').onclick=()=>{cancelJoin();status('');$('jpass').value='';$('pwbox').style.display='none'};
+$('jpass').onkeydown=e=>{if(e.key==='Enter')$('join').click()};
+$('prefresh').onclick=listRooms;
+$('psearch').oninput=()=>drawRooms();
 /* quem entra por este código (no lobby ou no meio da partida) */
 function listen(peer){
   peer.on('disconnected',()=>{if(!peer.destroyed&&!peer.retired)peer.reconnect()});
@@ -2843,7 +2928,7 @@ function listen(peer){
     conn.on('data',m=>{
       if(!m||typeof m!=='object')return;
       if(m.t==='hello'&&id===null){
-        const why=m.v!==VERSAO?'Different game version. Reload the page (Ctrl+F5).':peer.retired?'That code is old. Ask for the new one.':NET.players.size>=5?'Room full (6 players).':null;
+        const why=m.v!==VERSAO?'Different game version. Reload the page (Ctrl+F5).':peer.retired?'That code is old. Ask for the new one.':NET.players.size>=5?'Room full (6 players).':NET.pass&&m.pw!==NET.pass?(m.pw?'Wrong password.':'This room needs a password.'):null;
         if(why){conn.send({t:'no',why});setTimeout(()=>conn.close(),500);return}
         id=1;while(NET.players.has(id))id++;
         const r=addRemote(id,cleanName(m.name),conn);r.u=/^[A-Za-z0-9]{1,128}$/.test(m.u)?m.u:'';if(SK[m.sk|0]){r.sk=m.sk|0;wear(r.g.children[0],r.sk)}conn.send({t:'welcome',v:VERSAO,id,code:NET.code});syncLobby();
@@ -2905,11 +2990,11 @@ async function joinRoom(){
     peer.on('open',()=>{
       if(fim||velho())return;
       const conn=NET.conn=peer.connect(PREFIX+code,{reliable:true});
-      conn.on('open',()=>conn.send({t:'hello',v:VERSAO,name:myName,sk:save.sel,u:cloud_&&cloud_.uid||''}));
+      conn.on('open',()=>conn.send({t:'hello',pw:$('jpass').value.trim(),v:VERSAO,name:myName,sk:save.sel,u:cloud_&&cloud_.uid||''}));
       conn.on('close',lost);conn.on('error',lost);
       conn.on('data',m=>{
         if(velho()){peer.destroy();return}
-        if(m.t==='no'){fim=true;clearTimeout(timer);status(m.why);return}
+        if(m.t==='no'){fim=true;clearTimeout(timer);status(m.why);if(/password/i.test(m.why))askPass(code);return}
         if(m.t==='welcome'){
           if(m.v!==VERSAO){fim=true;clearTimeout(timer);status('Different game version. Reload the page (Ctrl+F5).');conn.close();return}
           fim=true;clearTimeout(timer);joined=true;NET.on=true;NET.host=false;NET.id=m.id;NET.code=m.code;status('');showLobby()}
@@ -3010,8 +3095,10 @@ function goFull(){
 const readName=()=>{myName=cleanName($('name').value);try{localStorage.setItem('enzoNome',myName)}catch(_){}};
 try{$('name').value=localStorage.getItem('enzoNome')||''}catch(_){}
 $('solo').onclick=()=>{cancelJoin();readName();goFull();NET.on=false;NET.id=0;begin()};
-$('create').onclick=()=>{cancelJoin();readName();goFull();createRoom()};
-$('join').onclick=()=>{readName();goFull();joinRoom()};
+$('create').onclick=()=>{cancelJoin();status('');screenTo('mmain','mcreate')};
+$('cback').onclick=()=>{status('');screenTo('mcreate','mmain')};
+$('docreate').onclick=()=>{cancelJoin();readName();goFull();createRoom()};
+$('join').onclick=()=>{if($('mpub').style.display==='none')$('jpass').value='';readName();goFull();joinRoom()};
 $('begin').onclick=()=>{goFull();hostStart()};
 $('tolobby').onclick=()=>location.reload();
 $('leave').onclick=()=>location.reload();
