@@ -1330,6 +1330,7 @@ function updateTongue(dt){
 function interaction(){
   if(P.down)return null;
   if(P.hidden)return{text:'E — leave the wardrobe',run:leaveWard};
+  for(const q of NET.players.values())if(q.faint&&q.down&&q.pos.distanceTo(P.pos)<2)return{text:'E — save '+q.name,run:()=>act('levanta',q.id)};
   const p=P.pos,d2=(x,z)=>Math.hypot(p.x-x,p.z-z),up=p.y>2&&p.y<5,low=inBase(p),ground=!up&&!low;
   camera.getWorldDirection(fwd);
   const facing=(x,y,z)=>{const v=V(x,y,z).sub(camera.position).normalize();return v.dot(fwd)>.35};
@@ -2037,7 +2038,7 @@ let shake=0;const fwd=V(0,0,0),keys={};
 const playing=()=>G.mode==='play';
 function msg(t,s){$('msg').textContent=t;G.msgT=s||3}
 function finish(win){
-  G.over=true;G.mode=win?'win':'lose';$('invite').style.display='none';closeBreaker();mouseFree=false;$('mfree').style.display='none';if(document.exitPointerLock)document.exitPointerLock();
+  G.over=true;G.mode=win?'win':'lose';if(negro)negro.style.opacity=0;$('invite').style.display='none';closeBreaker();mouseFree=false;$('mfree').style.display='none';if(document.exitPointerLock)document.exitPointerLock();
   $('endt').textContent=win?'Morning has come. You survived!':NET.on?'He took everyone':'Torpedo took you';
   $('endp').textContent=win?'You survived the 5 nights. The tape ends here.':'No other recording was found.';
   if(G.n6===2){$('endt').textContent=win?'You survived night 6!':'The House devoured everyone';$('endp').textContent=win?'The fire went out and it left.':'Nobody made it out.'}
@@ -2047,7 +2048,7 @@ function finish(win){
 }
 function reward(){P.battery=100;G.planks=Math.max(G.planks,2)}
 function reset(list,day){
-  G.over=false;G.phase='day';G.phaseT=0;G.food=0;G.planks=0;G.delivered=false;G.day=day||1;G.n6=0;G.pend6=false;G.r6=null;G.h6=null;G.s6=0;G.fim6=0;P.dead=false;for(const q of NET.players.values())q.dead6=false;mimicOff();G.night=0;G.power=true;G.fire=0;G.black=40;G.baseT=0;G.bell=G.bellSeen=0;
+  G.over=false;G.phase='day';G.phaseT=0;G.food=0;G.planks=0;G.delivered=false;G.day=day||1;G.n6=0;G.pend6=false;G.r6=null;G.h6=null;G.s6=0;G.fim6=0;P.dead=false;P.hp=100;P.faint=false;for(const q of NET.players.values())q.dead6=q.faint=false;mimicOff();G.night=0;G.power=true;G.fire=0;G.black=40;G.baseT=0;G.bell=G.bellSeen=0;
   Object.assign(P,{vy:0,yaw:.15,ty:.15,pitch:0,tp:0,hidden:false,down:false,light:false,stamina:100,battery:100,fear:0,tired:false,air:100,can:false,busy:null,hunger:100,fruits:0});G.fuel=100;
   P.pos.set(1+((NET.id%3)-1)*.8*(NET.on?1:0),0,2.5-(NET.id>2?1:0));
   windows.forEach(w=>setBoards(w,0));cells.forEach(c=>{c.gone=false;c.g.visible=true});
@@ -2682,9 +2683,14 @@ function breakWindow(w){w.broken=true;w.glass.visible=false;setBoards(w,0)}
 function fixWindow(w){w.broken=false;w.glass.visible=true}
 function setBoards(w,n){w.count=n;w.boards.forEach((b,i)=>b.visible=i<n)}
 function act(a,i){if(isHost())doAct(NET.id,a,i);else NET.send({t:'act',a,i})}
+let negro=null;
+function levanta(){P.down=P.faint=false;P.hp=100;P.hunger=Math.max(P.hunger,40);P.air=Math.max(P.air,60);hands.visible=true;msg('You were saved!',4)}
 function doAct(pid,a,i){
   if(G.over)return;
   const who=allPlayers().find(p=>p.id===pid);if(!who||who.down)return;
+  if(a==='caiu'){const q=NET.players.get(pid);if(q){q.down=q.faint=true}SAY((who.name||'A frog')+' passed out!',4);if(!alive().length)finishAll(false);return}
+  if(a==='levanta'){const t=posOf(i),q=NET.players.get(i);if(!t||!t.down||t.pos.distanceTo(who.pos)>3)return;
+    if(q){if(!q.faint)return;q.down=q.faint=false;q.lock=performance.now()+1000;NET.sendTo(i,{t:'levantou'})}else if(P.faint)levanta();return}
   actX(a,i,pid);
   if(a==='door')toggleDoor();
   else if(a==='ward'){ward.want=ward.want>.5?0:1;FX('door',ward.pos)}
@@ -2734,13 +2740,18 @@ function survival(dt){
   }
   $('prog').style.display=P.busy?'block':'none';
   if(P.busy){$('progt').textContent=P.busy.label;$('progb').style.width=Math.min(100,P.busy.t/P.busy.dur*100)+'%'}
+  if(!negro)negro=div('position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:2');
+  if(!P.down)P.faint=false;
+  negro.style.opacity=P.faint?.9:P.down?0:(100-P.hp)/100;
   if(P.down)return;
+  const mal=P.hunger<=0||P.air<=0;P.hp=clamp(P.hp+(mal?-100/15:30)*dt,0,100);
+  if(P.hp<=0){P.down=P.faint=true;P.busy=null;P.hidden=false;hands.visible=false;msg('You passed out. A friend can save you.',8);act('caiu')}
   const before=P.hunger;P.hunger=Math.max(0,P.hunger-dt*100/HUNGER_TIME);
   if(before>25&&P.hunger<=25)msg(`You're hungry! Eat a fruit (${TOUCH?'🍎':'Q'}).`,4);
-  if(before>0&&P.hunger<=0)msg('Starving: you can\'t run.',5);
+  if(before>0&&P.hunger<=0)msg('Starving! Eat now or you will pass out.',5);
   const inside=houseIn(P.pos)||inBase(P.pos),noAir=G.phase==='night'&&G.fuel<=0&&inside;
   P.air=clamp(P.air+(noAir?-100/(30-2.5*AG()):inside?12:30)*dt,0,100);
-  if(noAir&&P.air<=0){P.air=60;msg('You ran out of air…',3);act('suffocate')}
+  if(noAir&&P.air<=0&&P.hp>99)msg('No air! Refuel the generator!',4);
 }
 
 /* ===================== CAPTURA E RESGATE EM GRUPO ===================== */
@@ -2865,17 +2876,19 @@ const VAGAS=30,vaga=i=>PREFIX+'pub-'+i;
 function advertise(i){
   if(i>=VAGAS)return msg('Public list is full. Share your room code.',6);
   const d=new Peer(vaga(i),peerOpts());
-  d.on('error',e=>{if(e.type==='unavailable-id'){d.destroy();advertise(i+1)}});
-  d.on('disconnected',()=>setTimeout(()=>{if(!d.destroyed)d.reconnect()},3000));
-  d.on('connection',c=>c.on('open',()=>{
+  const outra=()=>{d.destroy();setTimeout(()=>{if(NET.on&&NET.host)advertise(0)},4000)};
+  d.on('error',e=>{if(e.type==='unavailable-id'){d.destroy();advertise(i+1)}else if(e.type!=='peer-unavailable'&&e.type!=='webrtc')outra()});
+  d.on('disconnected',()=>setTimeout(()=>{if(!d.destroyed)d.reconnect()},2000));
+  d.on('connection',c=>c.on('data',()=>{
+    if(NET.started){c.close();return}
     c.send({name:NET.rname,code:NET.code,n:NET.players.size+1,lock:!!NET.pass,on:!!NET.started});
-    setTimeout(()=>c.close(),3000);
+    setTimeout(()=>c.close(),5000);
   }));
 }
 let rooms=new Map(),lister=null,listT=0;
-async function listRooms(){
-  if(lister)lister.destroy();lister=null;clearTimeout(listT);rooms=new Map();
-  $('pinfo').textContent='Searching…';$('publist').textContent='';
+async function listRooms(auto){
+  if(lister)lister.destroy();lister=null;clearTimeout(listT);if(auto!==true){rooms=new Map();$('publist').textContent=''}
+  const vistas=new Set();$('pinfo').textContent='Searching…';
   try{await peerLib()}catch(e){$('pinfo').textContent='Could not start multiplayer.';return}
   if(lister)lister.destroy();
   const p=lister=new Peer(peerOpts());
@@ -2883,12 +2896,13 @@ async function listRooms(){
   p.on('open',()=>{
     for(let i=0;i<VAGAS;i++){
       const c=p.connect(vaga(i),{reliable:true});
+      c.on('open',()=>c.send('?'));
       c.on('data',r=>{
         if(p!==lister||!r||!/^[A-Z0-9]{5}$/.test(r.code))return;
-        rooms.set(r.code,{code:r.code,name:String(r.name).slice(0,20),n:r.n|0,lock:!!r.lock,on:!!r.on});drawRooms();
+        vistas.add(r.code);rooms.set(r.code,{code:r.code,name:String(r.name).slice(0,20),n:r.n|0,lock:!!r.lock,on:!!r.on});drawRooms();
       });
     }
-    listT=setTimeout(()=>{if(p===lister){p.destroy();drawRooms(true)}},8000);
+    listT=setTimeout(()=>{if(p!==lister)return;for(const k of rooms.keys())if(!vistas.has(k))rooms.delete(k);p.destroy();drawRooms(true);listT=setTimeout(()=>{if($('mpub').style.display!=='none')listRooms(true)},3000)},15000);
   });
 }
 function drawRooms(done){
@@ -2911,15 +2925,15 @@ function screenTo(from,to){
   swapT=setTimeout(()=>{f.classList.remove('scrOut');f.style.display='none';t.style.display='block';t.classList.add('scrIn')},220);
 }
 function askPass(code,name){
-  if($('mpub').style.display==='none')screenTo('mmain','mpub');
+  $($('mpub').style.display==='none'?'mmain':'mpub').appendChild($('pwbox'));
   $('code').value=code;$('pwname').textContent='🔒 '+(name||code);$('pwbox').style.display='block';$('pwbox').classList.add('scrIn');$('jpass').focus();
 }
-$('tpub').onclick=()=>{cancelJoin();status('');$('jpass').value='';$('pwbox').style.display='none';screenTo('mmain','mpub');listRooms()};
+$('tpub').onclick=()=>{cancelJoin();status('');$('jpass').value='';$('pwbox').style.display='none';$('mpub').insertBefore($('pwbox'),$('pback').parentNode);screenTo('mmain','mpub');listRooms()};
 $('pback').onclick=()=>{cancelJoin();closeList();status('');$('jpass').value='';screenTo('mpub','mmain')};
 $('pwgo').onclick=()=>$('join').click();
 $('pwx').onclick=()=>{cancelJoin();status('');$('jpass').value='';$('pwbox').style.display='none'};
 $('jpass').onkeydown=e=>{if(e.key==='Enter')$('join').click()};
-$('prefresh').onclick=listRooms;
+$('prefresh').onclick=()=>listRooms();
 $('psearch').oninput=()=>drawRooms();
 /* quem entra por este código (no lobby ou no meio da partida) */
 function listen(peer){
@@ -3027,6 +3041,7 @@ function onHost(m){
   else if(m.t==='cap')taken(m.s);
   else if(m.t==='free')freed();
   else if(m.t==='morto')morre6();
+  else if(m.t==='levantou')levanta();
   else if(m.t==='susto6')susto6(m.p);
   else if(m.t==='end')finish(m.win);
 }
@@ -3037,7 +3052,7 @@ function snapshot(){
     e:{type:E.type,t:E.t,tg:E.target,win:E.win?windows.indexOf(E.win):-1,chase:E.chase,p:E.p,pos:[e.position.x,e.position.y,e.position.z],ry:e.rotation.y,vis:e.visible},
     m:[M.st,M.kind,mim.g.position.x,mim.g.position.y,mim.g.position.z,M.ry,M.near,M.col,M.hop,M.dis],
     fuel:G.fuel,cl:allPlayers().map(p=>[p.id,p.id===NET.id?save.cls||0:NET.players.get(p.id)?.cls||0]),x:X,sk:[[NET.id,save.sel],...[...NET.players.values()].map(p=>[p.id,p.sk||0])],lay:LAY,brk:windows.map(w=>w.broken?1:0),
-    pl:allPlayers().map(p=>[p.id,p.pos.x,p.pos.y,p.pos.z,p.yaw,p.hidden?1:0,p.down?1:0])};
+    pl:allPlayers().map(p=>[p.id,p.pos.x,p.pos.y,p.pos.z,p.yaw,p.hidden?1:0,p.down?((p.id===NET.id?P.faint:NET.players.get(p.id)?.faint)?2:1):0])};
 }
 function applyState(m){
   if(!NET.started)return;
@@ -3050,7 +3065,7 @@ function applyState(m){
   if(m.m){const[st,kind,x,y,z,ry,near,col,hop,dis]=m.m;Object.assign(M,{st,kind,ry,near,col,hop,dis});M.to.set(x,y,z)}
   G.fuel=m.fuel;for(const[id,c]of m.cl||[]){const q=NET.players.get(id);if(q)q.cls=c}Object.assign(X,m.x);for(const[id,k]of m.sk){const q=NET.players.get(id);if(q&&q.shownSk!==k&&SK[k]){q.shownSk=k;wear(q.g.children[0],k)}}if(m.lay.join()!==LAY.join())applyLayout(m.lay);m.brk.forEach((b,i)=>{windows[i].broken=!!b;windows[i].glass.visible=!b});
   NET.ez=s;if(first)enzo.root.position.set(...s.pos);
-  for(const[id,x,y,z,yaw,h,d]of m.pl){const r=NET.players.get(id);if(!r)continue;r.to.set(x,y,z);r.yaw=yaw;r.hidden=!!h;r.down=!!d}
+  for(const[id,x,y,z,yaw,h,d]of m.pl){const r=NET.players.get(id);if(!r)continue;r.to.set(x,y,z);r.yaw=yaw;r.hidden=!!h;r.down=!!d;r.faint=d===2}
 }
 function netUpdate(dt){
   if(!NET.on||!NET.started)return;
@@ -3059,7 +3074,7 @@ function netUpdate(dt){
     pose(s.p[0],!!s.p[1],dt,!!s.p[2]);if(s.p[3]!=null)enzo.neck.rotation.x=s.p[3]}
   for(const r of NET.players.values()){
     if(!NET.host)r.pos.lerp(r.to,1-Math.exp(-12*dt));
-    r.g.position.copy(r.pos);r.g.rotation.y=r.yaw;r.g.visible=!r.hidden;r.cocoon.visible=r.down;r.cocoon.rotation.y+=dt;
+    r.g.position.copy(r.pos);r.g.rotation.y=r.yaw;r.g.visible=!r.hidden;r.faint=r.faint&&r.down;r.cocoon.visible=r.down&&!r.faint;r.g.rotation.z+=((r.faint?1.6:0)-r.g.rotation.z)*Math.min(1,dt*6);r.g.rotation.x=r.faint?.25:0;if(r.faint)r.g.position.y+=.35;r.cocoon.rotation.y+=dt;
   }
   if(!NET.host&&!NET.lost&&!G.over&&performance.now()-NET.last>15000)quit('The host stopped responding.');
   if(NET.host){const now=performance.now();for(const r of[...NET.players.values()])if(now-r.seen>30000){
@@ -3096,10 +3111,10 @@ function goFull(){
 const readName=()=>{myName=cleanName($('name').value);try{localStorage.setItem('enzoNome',myName)}catch(_){}};
 try{$('name').value=localStorage.getItem('enzoNome')||''}catch(_){}
 $('solo').onclick=()=>{cancelJoin();readName();goFull();NET.on=false;NET.id=0;begin()};
-$('create').onclick=()=>{cancelJoin();status('');screenTo('mmain','mcreate')};
+$('create').onclick=()=>{cancelJoin();status('');$('pwbox').style.display='none';screenTo('mmain','mcreate')};
 $('cback').onclick=()=>{status('');screenTo('mcreate','mmain')};
 $('docreate').onclick=()=>{cancelJoin();readName();goFull();createRoom()};
-$('join').onclick=()=>{if($('mpub').style.display==='none')$('jpass').value='';readName();goFull();joinRoom()};
+$('join').onclick=()=>{if($('pwbox').style.display==='none')$('jpass').value='';readName();goFull();joinRoom()};
 $('begin').onclick=()=>{goFull();hostStart()};
 $('tolobby').onclick=()=>location.reload();
 $('leave').onclick=()=>location.reload();
