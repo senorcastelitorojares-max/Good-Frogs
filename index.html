@@ -1416,7 +1416,7 @@ function pose(c,moving,dt,reach){
   const t=G.time;if(moving)enzo.walk+=dt*5;const w=enzo.walk;
   const hipY=lerp(4.1,1.35,c);enzo.hips.position.y=hipY+(moving?Math.abs(Math.sin(w))*.08:0);
   enzo.spine.rotation.x=lerp(.06,1.3,c)+Math.sin(t*1.3)*.02;enzo.spine.scale.y=lerp(1,.68,c);
-  enzo.neck.rotation.x=lerp(.1,-.95,c);
+  enzo.neck.rotation.x=lerp(.1,-.95,c);enzo.neck.rotation.z=0;
   enzo.head.rotation.z=Math.sin(t*.7)*.22+(Math.random()<.02?rand(-.5,.5):0);
   enzo.mouth.scale.y=reach?1.3:.35+Math.max(0,Math.sin(t*2))*.15;
   for(const l of enzo.legs){const sw=moving?Math.sin(w+(l.s>0?0:Math.PI))*.4:0;
@@ -1697,14 +1697,14 @@ const sgB=document.createElement('button');sgB.style.cssText='position:fixed;lef
 document.body.appendChild(sgB);
 /* quem está na mão pode se debater (uma vez por noite) */
 function struggle(){
-  if(!levado()||sgDay===G.day||E.t<1)return;
-  if(++sg>=SG_NEED){sgDay=G.day;act('struggle')}
+  if(!(ptPego()||levado()&&sgDay!==G.day&&E.t>=1))return;
+  if(++sg>=SG_NEED){if(!ptPego())sgDay=G.day;sg=0;act('struggle')}
 }
 const SG_NEED=18;
 sgB.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();struggle()});
 addEventListener('keydown',e=>{if((e.code==='KeyE'||e.code==='Space')&&!e.repeat)struggle()});
 function struggleUI(){
-  const on=levado()&&sgDay!==G.day;if(!levado())sg=0;
+  const on=ptPego()||levado()&&sgDay!==G.day;if(!levado()&&!ptPego())sg=0;
   sgB.style.display=on?'block':'none';if(on)sgB.textContent=`STRUGGLE! (E / tap) ${sg}/${SG_NEED}`;
 }
 const stunT={obj:enzo.root,kind:'torpedo',name:'Torpedo',pull:()=>{}};enzo.root.userData.t=stunT;
@@ -2700,6 +2700,7 @@ function doAct(pid,a,i){
   else if(a==='rescue')freeP(i);
   else if(a==='mimic')mimicRepel();
   else if(a==='stun'){if(E.type==='carry'&&pid!==E.target)stunCarry()}
+  else if(a==='struggle'&&X.m[0]===5&&pid===X.m[5]){ptFoge('Broke free from the pterodactyl!')}
   else if(a==='struggle'){if(E.type==='carry'&&pid===E.target&&X.sg!==G.day+':'+pid){X.sg=G.day+':'+pid;stunCarry()}}
   else if(a==='fixdoor')fixDoor();
   else if(a==='refuel'){G.fuel=100;FX('powerUp');SAY('Generator refuelled! The air is back.',4)}
@@ -3262,7 +3263,7 @@ requestAnimationFrame(tick);
 /* acesso usado nos testes automáticos */
 /* ===== EXTRAS: criaturas novas, cenas, skins ===== */
 const X={cr:null,br:{},tl:{},v:0,nv:1,s:[0,0,0,0],m:[0,0,0,0,0,0],up:Array(upper.length).fill(0)},H={s:25,sl:0,m:40,w:0,hits:0,look:0,g:12,out:0,snd:0,fr:{}};
-let ator=null,cut=0,cutKind=0,seenPh='day',seenDay=1,naus=0,fearT=0;
+let ptL=false,ator=null,cut=0,cutKind=0,seenPh='day',seenDay=1,naus=0,fearT=0;
 const div=(css,h)=>{const d=document.createElement('div');d.style.cssText=css;d.innerHTML=h||'';document.body.appendChild(d);return d};
 const dk=div('position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:5');
 const skipB=div('position:fixed;right:12px;top:64px;z-index:20;background:#111;color:#fff;border:2px solid #fff;padding:8px 12px;cursor:pointer;font:bold 14px monospace;display:none','⏭ Skip day (N)');
@@ -3289,6 +3290,9 @@ const pick=l=>l[Math.floor(Math.random()*l.length)];
 function nausea(id){if(id===NET.id)naus=8;else NET.sendTo(id,{t:'naus'})}
 const win2=()=>upper.map((w,i)=>i).filter(i=>upper[i].lvl===3);
 function smash(i){X.br[i]=1;X.up[i]=0;FX('glass',upper[i].pos);SAY('Upper window broke! Nail 2 planks!',4)}
+const ptPego=()=>X.m[0]===5&&X.m[5]===NET.id&&!P.down&&G.mode==='play';
+function ptFoge(t){X.m=[0,0,0,0,0,0];H.m=rand(40,60);H.w=0;SAY(t,4)}
+function ptJanela(){const l=win2().length?win2():upper.map((w,i)=>i),i=pick(l);X.m=[3,0,0,0,0,i,0];H.w=0;H.hits=0;smash(i);SAY('A pterodactyl at the upstairs window! Board it up!',6)}
 function hostX(dt){
   if(X.fin){X.at=null;X.s[0]=0;X.m[0]=0;X.g=null;finale(dt);return}
   if(!X.ab)events2(dt);
@@ -3307,19 +3311,27 @@ function hostX(dt){
   /* a que muda de forma */
   const m=X.m,fear=Math.max(P.fear,...Object.values(H.fr),0);
   if(!m[0]){H.m-=dt*hard;if(H.m<=0){const p=pick(al),f=Math.max(0,lvlOf(p));H.hits=0;H.w=0;
-    if(G.day>=3&&(fear>=75||Math.random()<.3)){X.m=[4,0,0,8,0,0];H.hits=0;FX('scream')}else X.m=[1,clamp(p.pos.x+rand(-4,4),-5,5),f+2.6,clamp(p.pos.z+rand(-3,3),-4,4),0,0]}}
+    if(G.day>=4&&Math.random()<.5)ptJanela();
+    else if(G.day>=3&&(fear>=75||Math.random()<.3)){X.m=[4,0,0,8,0,0];H.hits=0;FX('scream')}else X.m=[1,clamp(p.pos.x+rand(-4,4),-5,5),f+2.6,clamp(p.pos.z+rand(-3,3),-4,4),0,0]}}
   else if(m[0]===1){
     let seen=al.some(p=>sees(p,m[1],m[3],m[2]-2.6));
     if(!seen){const p=al.slice().sort((a,b)=>Math.hypot(a.pos.x-m[1],a.pos.z-m[3])-Math.hypot(b.pos.x-m[1],b.pos.z-m[3]))[0],dx=p.pos.x-m[1],dz=p.pos.z-m[3],d=Math.hypot(dx,dz)||1;
       m[1]=clamp(m[1]+dx/d*1.1*hard*dt,-5.6,5.6);m[3]=clamp(m[3]+dz/d*1.1*hard*dt,-4.6,4.6);m[2]=Math.max(0,lvlOf(p))+2.6;m[4]=Math.atan2(dx,dz);
       if(d<.9&&!p.hidden&&!inBase(p.pos)){nausea(p.id);m[0]=0;H.m=rand(35,55);FX('growl',V(m[1],2,m[3]))}}
-    H.w+=dt;if(m[0]===1&&fear>=45&&H.w>8){m[0]=2;H.w=0;FX('scream',V(m[1],2,m[3]));SAY('Something is COMING OUT of it!',4)}}
-  else if(m[0]===2){H.w+=dt;m[5]=H.w;if(H.w>4){m[0]=3;m[5]=pick(win2());smash(m[5]);H.w=0;SAY('A pterodactyl at the upstairs window! Board it up!',6)}}
+    H.w+=dt;if(m[0]===1&&G.day>=4&&fear>=45&&H.w>8){m[0]=2;H.w=0;FX('scream',V(m[1],2,m[3]));SAY('Something is COMING OUT of it!',4)}}
+  else if(m[0]===2){H.w+=dt;m[5]=H.w;if(H.w>4)ptJanela()}
   else if(m[0]===3){const i=m[5],w=upper[i];m[1]=w.pos.x+w.n.x*.9;m[2]=w.pos.y;m[3]=w.pos.z+w.n.z*.9;m[4]=Math.atan2(-w.n.x,-w.n.z);H.w+=dt;H.snd-=dt;if(H.snd<=0){H.snd=2.5;FX('scratch',w.pos)}
-    const boarded=X.up[i]>=2;
-    if(H.w>10||boarded&&H.w>3){
-      if(!boarded){FX('slam',w.pos);m[0]=0;H.m=rand(45,70);if(!E.type)goInside(V(0,0,HD-1),'The window broke! He got in! Hide!');else SAY('The window broke!',4)}
-      else{X.up[i]=0;H.w=0;FX('scream',w.pos);if(++H.hits>=3){m[0]=0;H.m=rand(45,70);SAY('The pterodactyl gave up and left.',4)}else{m[5]=pick(win2().filter(k=>k!==i));smash(m[5])}}}}
+    if(X.mudo>0)ptFoge('The horn scared the pterodactyl away!');
+    else if(H.w>(m[6]?5:8)){H.w=0;m[6]=1;
+      if(X.up[i]>0){X.up[i]=Math.max(0,X.up[i]-2);FX('slam',w.pos);SAY('The pterodactyl broke 2 planks!',3);if(++H.hits>=4)ptFoge('The pterodactyl gave up and left.')}
+      else{const v=al.filter(p=>!p.hidden&&!p.down&&!inBase(p.pos)).sort((p,q)=>p.pos.distanceTo(w.pos)-q.pos.distanceTo(w.pos))[0];
+        if(!v)ptFoge('The pterodactyl found nobody and left.');
+        else{H.from=[v.pos.x,Math.max(0,lvlOf(v)),v.pos.z];H.w=0;X.m=[5,v.pos.x,H.from[1]+1,v.pos.z,m[4],v.id,0];FX('scream',v.pos);SAY('The pterodactyl got in and grabbed '+v.name+'! Struggle or use the horn!',5)}}}}
+  else if(m[0]===5){const v=posOf(m[5]),w=upper.reduce((p,q)=>Math.hypot(q.pos.x-H.from[0],q.pos.z-H.from[2])+Math.abs(q.pos.y-H.from[1])*3<Math.hypot(p.pos.x-H.from[0],p.pos.z-H.from[2])+Math.abs(p.pos.y-H.from[1])*3?q:p);
+    m[6]+=dt;const k=clamp((m[6]-1.5)/6.5,0,1);m[1]=lerp(H.from[0],w.pos.x,k);m[2]=lerp(H.from[1]+1,w.pos.y,k)+(k?Math.sin(m[6]*9)*.15:0);m[3]=lerp(H.from[2],w.pos.z,k);if(k)m[4]=Math.atan2(w.pos.x-H.from[0],w.pos.z-H.from[2]);
+    if(!v||v.down)ptFoge('The pterodactyl flew away.');
+    else if(X.mudo>0)ptFoge('The horn scared it! It dropped '+v.name+'!');
+    else if(m[6]>=8.5){const id=m[5];ptFoge('It took '+v.name+' to Torpedo!');takeAway(id)}}
   else if(m[0]===4&&X.lock){m[0]=0;H.m=rand(40,60);FX('knock',V(0,1.4,HD));SAY('Something hit the locked door and left.',4)}
   else if(m[0]===4){H.w+=dt*(1+.1*AG());const k=H.w/.4,i=Math.floor(k);if(i>=RUN.length-1){m[0]=0;H.m=rand(40,60)}else{const a=RUN[i],b=RUN[i+1];m[1]=lerp(a[0],b[0],k-i);m[2]=0;m[3]=lerp(a[1],b[1],k-i);m[4]=Math.atan2(b[0]-a[0],b[1]-a[1]);if(!door.open&&i===0)toggleDoor(true);H.snd-=dt;if(H.snd<=0){H.snd=.6;FX(pick(['scream','growl','stinger']),V(m[1],1,m[3]))}}}
   H.door=door.open&&!E.type&&m[0]!==4?(H.door||0)+dt:0;
@@ -3370,12 +3382,11 @@ function scene3(){
     aranha(andando);mim.g.position.set(x+1,susto*Math.abs(Math.sin(T_*20))*.2,HD+4.5);mim.g.rotation.y=Math.PI/2;
     sombra.position.set(lerp(9,4.5,clamp((t-.3)/.5,0,1)),t>.3&&(t>.85||Math.sin(T_*(8+t*30))>-.5)?Math.sin(T_*3)*.15:-50,HD+3.5);sombra.rotation.set(0,-Math.PI/2,susto*Math.sin(T_*25)*.08);
     camera.position.set(lerp(-3,.5,p),2.6,HD+12-susto*2);camera.lookAt(lerp(-4,1,t),1.6,HD+3);camera.rotation.z+=susto*Math.sin(T_*40)*.02}
-  else if(cutKind===4){ /* todos parados na frente da casa */
-    enzo.root.visible=true;enzo.root.position.set(0,0,HD+2);enzo.root.rotation.y=0;pose(.1,false,1/60,false);
-    aranha(false);mim.g.position.set(-2.5,0,HD+4.5);mim.g.rotation.y=0;
-    [sombra,runner,creep,ptero].forEach((o,i)=>{o.position.set([-5,2.5,5,3.5][i],i===3?3.6+Math.sin(T_*3)*.3:Math.abs(Math.sin(T_*1.8+i))*.1,HD+[3,4.5,3,2][i]);o.rotation.set(0,Math.sin(T_*.9+i*2)*.25,Math.sin(T_*1.5+i)*.05)});
-    wings.forEach((w,i)=>w.rotation.z=Math.sin(T_*6)*(i?.6:-.6));
-    camera.position.set(Math.sin(t*3-1.5)*2,3,lerp(HD+15,HD+11,t));camera.lookAt(0,1.8,HD+3)}
+  else if(cutKind===4){ /* pterodátilo tentando quebrar a janela de cima */
+    const w=upper.find(u=>u.lvl===3&&u.n.z>.5)||upper[0],bate=Math.pow(Math.abs(Math.sin(G.time*4)),6),d=lerp(6,.7,Math.min(1,t/.3))+(t>.3?(1-bate)*1.2:0);
+    ptero.position.set(w.pos.x+w.n.x*d+(bate>.8?Math.sin(G.time*60)*.08:0),w.pos.y+Math.sin(G.time*5)*.15,w.pos.z+w.n.z*d);ptero.rotation.set(0,Math.atan2(-w.n.x,-w.n.z),0);ptero.scale.setScalar(1.4);
+    wings.forEach((o,i)=>o.rotation.z=Math.sin(G.time*11)*(i?.8:-.8));
+    const c=lerp(9,5,t);camera.position.set(w.pos.x+w.n.x*c+w.n.z*3,w.pos.y-.5,w.pos.z+w.n.z*c-w.n.x*3);camera.lookAt(w.pos.x,w.pos.y,w.pos.z);if(t>.3&&bate>.8)camera.rotation.z+=Math.sin(G.time*50)*.03}
   else if(cutKind===5){enzo.root.visible=true;enzo.root.position.set(Math.sin(T_*47)*.08,0,HD+1.3);enzo.root.rotation.y=0;pose(.1,false,1/60,true);
     enzo.neck.rotation.z=Math.sin(T_*3)*1.6;enzo.head.rotation.z=Math.sin(T_*13)*.5;camera.position.set(0,3.2,HD+8);camera.lookAt(0,3,HD)}
   else{enzo.root.visible=true;enzo.root.position.set(0,0,lerp(HD+9,HD+2,t));face(0,0);pose(.2,true,1/60,false)}
@@ -3392,7 +3403,8 @@ function extFx(dt){
   sombra.position.set(x,on?y:-50,z);sombra.lookAt(P.pos.x,on?y:-50,P.pos.z);
   creep.position.set(mx,f===1||f===2?my+(f===1?Math.sin(G.time*8)*.04:0):-50,mz);creep.rotation.y=ry;
   husk.position.set(mx,f===2?my-.1:-50,mz);
-  ptero.position.set(mx,f===3?my:f===2&&X.m[5]>1?my-(X.m[5]-1)*.3:-50,mz);ptero.scale.setScalar(f===2?Math.max(.1,(X.m[5]-1)/3):1);ptero.rotation.y=ry;wings.forEach((w,i)=>w.rotation.z=Math.sin(G.time*9)*(i?.5:-.5));
+  ptero.position.set(mx,f===3||f===5?my:f===2&&X.m[5]>1?my-(X.m[5]-1)*.3:-50,mz);ptero.scale.setScalar(f===2?Math.max(.1,(X.m[5]-1)/3):1);ptero.rotation.y=ry;wings.forEach((w,i)=>w.rotation.z=Math.sin(G.time*9)*(i?.5:-.5));
+  if(ptPego()){const caido=X.m[6]<1.5;P.pos.set(mx,my-1,mz);if(caido)camera.rotation.z=1.1;else camera.rotation.z=Math.sin(G.time*9)*.2}else if(ptL)camera.rotation.z=0;ptL=ptPego();
   runner.position.set(mx,f===4?Math.abs(Math.sin(G.time*14))*.15:-50,mz);runner.rotation.y=ry;
   const q=X.g;grab.position.set(q?q[0]:0,q?0:-50,q?q[1]:0);if(q)grab.rotation.y=q[2];
   if(M.st==='atk'){grab.position.copy(mim.g.position);grab.rotation.y=M.ry;mim.g.visible=false}
@@ -3425,8 +3437,10 @@ function brief(){
   if(briefed)return;briefed=true;broadcast();alertT=19;
   const l=['TORPEDO: knocks on door, window or chimney. Board up, light the fire or hide.','OPEN DOOR: close it within 8 seconds or he gets in.','OUTSIDE: something may grab you. Run inside.'];
   if(G.day>=2)l.push('MIMIC: poses as an object or frog. Use your tongue: it attacks after 30 seconds.');
-  if(G.day>=3)l.push('SHADOW: looking at it darkens everything. Flash it (F twice).','CEILING THING: moves when unseen. Use your tongue.','PTERODACTYL: nail 2 planks on the upper window within 10 seconds.','RUNNER: rushes in to scare and leaves the door open.');
-  $('alert').innerHTML=`<b>NIGHT ${G.day} — INSTRUCTIONS</b><p style="font-size:13px;line-height:1.5">${l.join('<br>')}</p>`;speak('vendo');
+  if(G.day>=3)l.push('SHADOW: looking at it darkens everything. Flash it (F twice).','CEILING THING: moves when unseen. Use your tongue.','RUNNER: rushes in to scare and leaves the door open.');
+  if(G.day>=4)l.push('PTERODACTYL: breaks 2 planks at a time upstairs. If it grabs you, struggle (E / tap) or use the horn.');
+  if(G.day>=5)l.push('LAST NIGHT: everything is faster. Survive until dawn.');
+  $('alert').innerHTML=`<b>NIGHT ${G.n6===2?6:G.day} — INSTRUCTIONS</b><p style="font-size:13px;line-height:1.5">${G.n6===2?'???':l.join('<br>')}</p>`;speak('vendo');
 }
 /* visual e animação */
 const limbs=[];
@@ -3919,7 +3933,7 @@ function finFx(dt){
   if(!f){blaze.position.y=-50;fade.style.opacity=0;finSaid=0;P.oil=false;drops.forEach(d=>d.position.y=-50);return}
   const[st,t]=f;
   obj.textContent=st===1?'HE IS COMING IN! GET OUT!':st===2?(P.oil?`walk around the house to pour the oil (${OIL.filter((_,i)=>X.oil>>i&1).length}/16)`:'grab the oil from the yellow barrel in front of the house (E)'):'CHAPTER 1';
-  enzo.root.visible=true;enzo.root.position.set(0,0,lerp(HD+7,0,Math.min(1,G.time%1e6&&(st===1?(f[3]=(f[3]||0)+dt/5):1))));enzo.root.rotation.y=st===3&&t>5?0:Math.PI;pose(.4,st===1,dt,false);
+  enzo.root.visible=true;enzo.root.position.set(0,0,lerp(HD+7,0,Math.min(1,G.time%1e6&&(st===1?(f[3]=(f[3]||0)+dt/5):1))));enzo.root.rotation.y=st===3&&t>5?0:Math.PI;pose(enzo.root.position.z<HD?1:.35,st===1,dt,false);
   if(st===2&&P.oil){drops.forEach((d,i)=>{const q=(G.time*2+i/8)%1;d.position.set(P.pos.x+Math.sin(P.yaw)*-.6,P.pos.y+1-q,P.pos.z+Math.cos(P.yaw)*-.6)});
     OIL.forEach(([x,z],i)=>{if(!(X.oil>>i&1)&&Math.hypot(P.pos.x-x,P.pos.z-z)<1.7)act('oil',i)})}else drops.forEach(d=>d.position.y=-50);
   fade.style.opacity=st===3?Math.max(0,1-Math.abs(t-2.5)/2):0;
